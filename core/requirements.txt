@@ -1,0 +1,11 @@
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0
+langchain>=0.3.0
+langchain-groq>=0.2.0
+langgraph>=0.2.0
+python-dotenv>=1.0.0
+aiofiles>=24.1.0
+sqlite-utils>=3.37
+python-multipart>=0.0.12
+openai>=1.50.0
