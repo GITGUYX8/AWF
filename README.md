@@ -2,7 +2,11 @@
 
 A production-grade platform that transforms natural language descriptions into executable multi-step workflows using AI agents.
 
- AWF uses an **Architect Agent** (powered by LLM) to design workflows from prompts, and an **Executor Agent** to run them with human-in-the-loop approvals.
+AWF uses an **Architect Agent** (powered by LLM) to design workflows from prompts, and an **Executor Agent** to run them with human-in-the-loop approvals.
+
+## Documentation
+
+- **`AWF-ARCHITECTURE.md`** — Full technical architecture, tech stack, system design (Mermaid diagrams), CEDX Systems comparison, competitive analysis, and suggested improvements.
 
 ## Architecture
 
@@ -17,7 +21,7 @@ A production-grade platform that transforms natural language descriptions into e
 │  ┌──────────┐  ┌──────────────┐  ┌────────────┐  │
 │  │Architect │  │  Executor    │  │ Tool       │  │
 │  │ Agent    │→ │  Agent       │→ │ Registry   │  │
-│  │(LLM)     │  │(LangGraph)   │  │(Adapters)  │  │
+│  │(LLM)     │  │             │  │(Adapters)  │  │
 │  └──────────┘  └──────┬───────┘  └────────────┘  │
 │                       │                           │
 │              ┌────────▼────────┐                  │
@@ -41,13 +45,25 @@ export GROQ_API_KEY=gsk_your_key_here
 
 # 2. Start everything
 ./start.sh
+
+# 3. Stop everything
+./start.sh stop
+
+# 4. Check status
+./start.sh status
+
+# 5. Restart
+./start.sh restart
 ```
 
 Or run services separately:
 
 ```bash
-# Backend
-cd core && source .venv/bin/activate && pip install -r requirements.txt && python run.py
+# Backend (with hot-reload for development)
+cd core && source .venv/bin/activate && pip install -r requirements.txt && python run.py --dev
+
+# Backend (production mode)
+cd core && source .venv/bin/activate && python run.py
 
 # Frontend (in another terminal)
 cd frontend && npm install && npm run dev
@@ -86,7 +102,8 @@ awf/
 │   │   ├── components/  # React components
 │   │   └── lib/         # API client
 │   └── package.json
-├── start.sh             # Launch both services
+├── start.sh             # Service manager: start/stop/restart/status
+├── AWF-ARCHITECTURE.md  # Full technical architecture & roadmap
 └── README.md
 ```
 
