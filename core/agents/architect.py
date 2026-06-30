@@ -21,20 +21,35 @@ Each step must be one of these types:
 
 RULES:
 1. Break down the user's request into clear, sequential steps
-2. Each step must specify which tool to use and what parameters
+2. EVERY step MUST have: id, name, type, tool, tool_input, depends_on
 3. Use `depends_on` to express dependencies between steps (previous step IDs)
 4. Add approval steps whenever human judgment is needed
-5. Be specific about tool parameters — use realistic values
+5. Be specific about tool parameters — use realistic values from the available tools
 6. The workflow should be self-contained and executable
 
 AVAILABLE TOOLS:
 {tool_descriptions}
 
-Always respond with a valid JSON workflow object."""
+Always respond ONLY with a valid JSON object. Use this exact structure:
+{{
+  "name": "Workflow name",
+  "description": "What this workflow does",
+  "steps": [
+    {{
+      "id": "step_1",
+      "name": "Human readable step name",
+      "description": "What this step does",
+      "type": "tool_call",
+      "tool": "tool_name",
+      "tool_input": {{"param1": "value1"}},
+      "depends_on": []
+    }}
+  ]
+}}"""
 
 
 class ArchitectAgent:
-    def __init__(self, tool_registry: ToolRegistry, model: str = "llama-3.1-70b-versatile", api_key: str | None = None):
+    def __init__(self, tool_registry: ToolRegistry, model: str = "llama-3.3-70b-versatile", api_key: str | None = None):
         self.tool_registry = tool_registry
         self.llm = ChatGroq(
             model=model,
@@ -72,15 +87,28 @@ class ArchitectAgent:
             else:
                 data = {"name": "Workflow", "description": content[:200], "steps": []}
 
+        if "name" not in data:
+            data["name"] = "Automated Workflow"
+        if "description" not in data:
+            data["description"] = data.get("prompt", "")
+
         if "steps" not in data or not isinstance(data["steps"], list):
             data["steps"] = []
 
-        for step_data in data["steps"]:
+        import uuid
+        for i, step_data in enumerate(data["steps"]):
+            if "id" not in step_data:
+                step_data["id"] = f"step_{uuid.uuid4().hex[:8]}"
+            if "name" not in step_data:
+                step_data["name"] = step_data.get("description", f"Step {i+1}")
             if "type" not in step_data:
                 step_data["type"] = "tool_call"
-            if "id" not in step_data:
-                import uuid
-                step_data["id"] = f"step_{uuid.uuid4().hex[:8]}"
+            if "tool" not in step_data:
+                step_data["tool"] = "echo"
+            if "tool_input" not in step_data:
+                step_data["tool_input"] = {}
+            if "depends_on" not in step_data:
+                step_data["depends_on"] = []
             if step_data.get("type") == "approval" and "approval_config" not in step_data:
                 step_data["approval_config"] = {"assigned_to": ["approver@example.com"], "message": step_data.get("name", "Please approve")}
 
