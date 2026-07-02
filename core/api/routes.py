@@ -1,9 +1,8 @@
 from __future__ import annotations
-from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from models.workflow import Workflow, WorkflowStatus, WorkflowStep
+from models.workflow import Workflow, WorkflowStatus, DesignRequest, DesignAndExecuteRequest, ApproveRequest
 
 router = APIRouter()
 
@@ -13,13 +12,9 @@ def _get_deps(request: Request):
 
 
 @router.post("/workflows/design")
-def design_workflow(request: Request, body: dict[str, Any]):
+def design_workflow(body: DesignRequest, request: Request):
     db, architect, executor, tools = _get_deps(request)
-    prompt = body.get("prompt", "")
-    if not prompt:
-        raise HTTPException(400, "prompt is required")
-
-    workflow = architect.design(prompt, context=body.get("context"))
+    workflow = architect.design(body.prompt, context=body.context)
     db.save_workflow(workflow)
     return {"workflow": workflow.model_dump(mode="json")}
 
@@ -36,13 +31,9 @@ def execute_workflow(workflow_id: str, request: Request):
 
 
 @router.post("/workflows/design-and-execute")
-def design_and_execute(request: Request, body: dict[str, Any]):
+def design_and_execute(body: DesignAndExecuteRequest, request: Request):
     db, architect, executor, tools = _get_deps(request)
-    prompt = body.get("prompt", "")
-    if not prompt:
-        raise HTTPException(400, "prompt is required")
-
-    workflow = architect.design(prompt, context=body.get("context"))
+    workflow = architect.design(body.prompt, context=body.context)
     db.save_workflow(workflow)
     workflow = executor.execute(workflow)
     return {"workflow": workflow.model_dump(mode="json")}
@@ -72,20 +63,13 @@ def get_logs(workflow_id: str, request: Request):
 
 
 @router.post("/workflows/{workflow_id}/approve")
-def approve_step(workflow_id: str, request: Request, body: dict[str, Any]):
+def approve_step(workflow_id: str, body: ApproveRequest, request: Request):
     db, _, executor, _ = _get_deps(request)
-    step_id = body.get("step_id")
-    approved = body.get("approved", True)
-    comment = body.get("comment", "")
-
-    if not step_id:
-        raise HTTPException(400, "step_id is required")
-
-    workflow = executor.approve_step(workflow_id, step_id, approved, comment)
+    workflow = executor.approve_step(workflow_id, body.step_id, body.approved, body.comment)
     if workflow is None:
         raise HTTPException(404, "Workflow or step not found")
 
-    if approved:
+    if body.approved:
         workflow = executor.execute(workflow)
 
     return {"workflow": workflow.model_dump(mode="json")}
