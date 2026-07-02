@@ -6,7 +6,7 @@ from typing import Any
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 
-from models.workflow import Workflow, WorkflowStep, StepType, ApprovalConfig
+from models.workflow import Workflow, WorkflowStep, StepType, ApprovalConfig, WorkflowDesign, StepDesign
 from tools.registry import ToolRegistry
 
 ARCHITECT_SYSTEM_PROMPT = """You are the Architect Agent for AWF (Agentic Workflow Framework).
@@ -17,35 +17,16 @@ Each step must be one of these types:
 - tool_call: Execute a specific tool with parameters
 - approval: Require human approval before proceeding
 - condition: Branch based on a condition (if/else)
-- parallel: Run multiple child steps in parallel
 
 RULES:
 1. Break down the user's request into clear, sequential steps
-2. EVERY step MUST have: id, name, type, tool, tool_input, depends_on
-3. Use `depends_on` to express dependencies between steps (previous step IDs)
+2. EVERY step MUST have: name, type, tool, tool_input, depends_on
+3. Use `depends_on` to list step IDs that must complete first (previous step IDs)
 4. Add approval steps whenever human judgment is needed
-5. Be specific about tool parameters — use realistic values from the available tools
-6. The workflow should be self-contained and executable
-
-AVAILABLE TOOLS:
-{tool_descriptions}
-
-Always respond ONLY with a valid JSON object. Use this exact structure:
-{{
-  "name": "Workflow name",
-  "description": "What this workflow does",
-  "steps": [
-    {{
-      "id": "step_1",
-      "name": "Human readable step name",
-      "description": "What this step does",
-      "type": "tool_call",
-      "tool": "tool_name",
-      "tool_input": {{"param1": "value1"}},
-      "depends_on": []
-    }}
-  ]
-}}"""
+5. For approval steps, set type to "approval" and provide a clear name and description
+6. Be specific about tool parameters — use realistic values based on the available tools
+7. The workflow should be self-contained and executable
+8. Use step IDs like "step_1", "step_2", "step_3" and reference them in depends_on"""
 
 
 class ArchitectAgent:
@@ -56,63 +37,62 @@ class ArchitectAgent:
             api_key=api_key or os.getenv("GROQ_API_KEY"),
             temperature=0.2,
         )
+        self._structured_llm = None
+
+    @property
+    def structured_llm(self):
+        if self._structured_llm is None:
+            self._structured_llm = self.llm.with_structured_output(
+                WorkflowDesign,
+                method="json_mode",
+            )
+        return self._structured_llm
 
     def design(self, prompt: str, context: dict[str, Any] | None = None) -> Workflow:
         tool_descriptions = self._format_tools()
         system_msg = SystemMessage(content=ARCHITECT_SYSTEM_PROMPT.format(tool_descriptions=tool_descriptions))
 
-        user_msg = HumanMessage(content=f"Design a workflow for the following request:\n\n{prompt}")
+        llm_tools = self.tool_registry.to_llm_tools()
+        tools_hint = json.dumps(llm_tools, indent=2)
+        user_msg = HumanMessage(
+            content=f"Design a workflow for the following request:\n\n{prompt}\n\n"
+                    f"The available tools (with their JSON schemas) are:\n{tools_hint}"
+        )
 
-        response = self.llm.invoke([system_msg, user_msg])
-        content = response.content.strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[1]
-            content = content.rsplit("```", 1)[0]
+        design: WorkflowDesign = self.structured_llm.invoke([system_msg, user_msg])
 
-        workflow_data = self._parse_response(content)
-        workflow_data["prompt"] = prompt
-        if context:
-            workflow_data["metadata"] = context
+        return self._to_workflow(design, prompt, context)
 
-        return Workflow(**workflow_data)
+    def _to_workflow(self, design: WorkflowDesign, prompt: str, context: dict[str, Any] | None = None) -> Workflow:
+        steps = []
+        for i, sd in enumerate(design.steps):
+            step_id = sd.id or f"step_{i + 1}"
+            step_type = sd.type if sd.type in ("tool_call", "approval", "condition") else "tool_call"
 
-    def _parse_response(self, content: str) -> dict:
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError:
-            start = content.find("{")
-            end = content.rfind("}")
-            if start >= 0 and end > start:
-                data = json.loads(content[start : end + 1])
-            else:
-                data = {"name": "Workflow", "description": content[:200], "steps": []}
+            approval_config = None
+            if step_type == "approval":
+                approval_config = ApprovalConfig(
+                    assigned_to=["approver@example.com"],
+                    message=sd.description or sd.name,
+                )
 
-        if "name" not in data:
-            data["name"] = "Automated Workflow"
-        if "description" not in data:
-            data["description"] = data.get("prompt", "")
+            steps.append(WorkflowStep(
+                id=step_id,
+                name=sd.name,
+                description=sd.description,
+                type=step_type,
+                tool=(sd.tool or "") if step_type == "tool_call" else "",
+                tool_input=(sd.tool_input or {}) if step_type != "approval" else {},
+                depends_on=[d for d in sd.depends_on if d],
+            ))
 
-        if "steps" not in data or not isinstance(data["steps"], list):
-            data["steps"] = []
-
-        import uuid
-        for i, step_data in enumerate(data["steps"]):
-            if "id" not in step_data:
-                step_data["id"] = f"step_{uuid.uuid4().hex[:8]}"
-            if "name" not in step_data:
-                step_data["name"] = step_data.get("description", f"Step {i+1}")
-            if "type" not in step_data:
-                step_data["type"] = "tool_call"
-            if "tool" not in step_data:
-                step_data["tool"] = "echo"
-            if "tool_input" not in step_data:
-                step_data["tool_input"] = {}
-            if "depends_on" not in step_data:
-                step_data["depends_on"] = []
-            if step_data.get("type") == "approval" and "approval_config" not in step_data:
-                step_data["approval_config"] = {"assigned_to": ["approver@example.com"], "message": step_data.get("name", "Please approve")}
-
-        return data
+        return Workflow(
+            name=design.name or "Automated Workflow",
+            description=design.description or prompt[:200],
+            prompt=prompt,
+            steps=steps,
+            metadata=context or {},
+        )
 
     def _format_tools(self) -> str:
         tools = self.tool_registry.list_tools()
