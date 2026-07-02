@@ -55,6 +55,8 @@ class WorkflowStep(BaseModel):
     status: StepStatus = StepStatus.pending
     result: Optional[Any] = None
     error: Optional[str] = None
+    max_retries: int = 0  # how many retries allowed (0 = use executor default)
+    retry_count: int = 0    # tracks how many times already retried
     approval_config: Optional[ApprovalConfig] = None
     approval_status: Optional[str] = None
     metadata: dict[str, Any] = {}
@@ -98,3 +100,40 @@ class WorkflowState(BaseModel):
     error: Optional[str] = None
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
+
+
+# ─── LLM Structured Output Schemas ───────────────────
+
+class StepDesign(BaseModel):
+    id: str = ""
+    name: str
+    description: str = ""
+    type: str = "tool_call"
+    tool: str | None = ""
+    tool_input: dict[str, Any] | None = {}
+    depends_on: list[str] = []
+
+
+class WorkflowDesign(BaseModel):
+    name: str = ""
+    description: str = ""
+    steps: list[StepDesign] = []
+
+
+# ─── API Request Schemas ─────────────────────────────
+
+class DesignRequest(BaseModel):
+    prompt: str
+    context: dict[str, Any] = {}
+
+
+class DesignAndExecuteRequest(BaseModel):
+    prompt: str
+    context: dict[str, Any] = {}
+
+
+class ApproveRequest(BaseModel):
+    step_id: str
+    approved: bool = True
+    comment: str = ""
+
