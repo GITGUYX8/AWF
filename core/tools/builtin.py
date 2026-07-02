@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import os
 from datetime import datetime
 from typing import Any
 
@@ -53,6 +54,7 @@ def _read_file(path: str) -> str:
 
 def _write_file(path: str, content: str) -> str:
     try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w") as f:
             f.write(content)
         return f"Written to {path} ({len(content)} bytes)"
@@ -60,11 +62,19 @@ def _write_file(path: str, content: str) -> str:
         return f"Error writing file: {e}"
 
 
-def _transform_data(operation: str, data: list[dict], field: str = "") -> str:
+def _transform_data(operation: str, data: list | str | dict = "", field: str = "") -> str:
+    if isinstance(data, str):
+        if operation == "summarize":
+            return data[:500]
+        return data
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        data = [data]
     if operation == "count":
         return str(len(data))
     elif operation == "extract":
-        return json.dumps([d.get(field) for d in data if field in d])
+        return json.dumps([d.get(field) for d in data if isinstance(d, dict) and field in d])
     elif operation == "summarize":
         return f"Dataset with {len(data)} records, fields: {list(data[0].keys()) if data else 'empty'}"
     return json.dumps(data)
