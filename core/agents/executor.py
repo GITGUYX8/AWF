@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import time
 import traceback
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -16,9 +17,11 @@ from storage.database import Database
 
 
 class ExecutorAgent:
-    def __init__(self, tool_registry: ToolRegistry, db: Database):
+    def __init__(self, tool_registry: ToolRegistry, db: Database, default_max_retries: int = 2, retry_delay: float = 1.0):
         self.tool_registry = tool_registry
         self.db = db
+        self.default_max_retries = default_max_retries
+        self.retry_delay = retry_delay
         self._step_handlers: dict[StepType, Callable] = {
             StepType.tool_call: self._execute_tool_call,
             StepType.approval: self._execute_approval,
@@ -51,12 +54,8 @@ class ExecutorAgent:
                     self.db.save_workflow(workflow)
                     return workflow
 
-                try:
-                    handler(workflow, step, step_map)
-                except Exception as e:
-                    step.status = StepStatus.failed
-                    step.error = f"{type(e).__name__}: {e}"
-                    self.db.log(workflow.id, f"Step failed: {step.error}", step.id, "error", {"traceback": traceback.format_exc()})
+                success = self._execute_with_retry(workflow, step, step_map, handler)
+                if not success:
                     workflow.status = WorkflowStatus.failed
                     self.db.save_workflow(workflow)
                     return workflow
@@ -68,6 +67,37 @@ class ExecutorAgent:
         workflow.updated_at = datetime.now(timezone.utc)
         self.db.save_workflow(workflow)
         return workflow
+
+    def _execute_with_retry(self, workflow: Workflow, step: WorkflowStep, step_map: dict[str, WorkflowStep], handler: Callable) -> bool:
+        max_retries = step.max_retries if step.max_retries > 0 else self.default_max_retries
+
+        for attempt in range(max_retries + 1):
+            try:
+                if attempt > 0:
+                    step.retry_count = attempt
+                    delay = self.retry_delay * (2 ** (attempt - 1))
+                    self.db.log(workflow.id, f"Retry {attempt}/{max_retries} for step '{step.name}' (waiting {delay:.1f}s)", step.id, "warning")
+                    time.sleep(delay)
+                    step.status = StepStatus.running
+                    step.error = None
+                    self.db.save_workflow(workflow)
+
+                handler(workflow, step, step_map)
+                return True
+
+            except Exception as e:
+                step.retry_count = attempt
+                step.error = f"{type(e).__name__}: {e}"
+                step.status = StepStatus.failed
+
+                if attempt < max_retries:
+                    self.db.log(workflow.id, f"Attempt {attempt + 1} failed for '{step.name}': {step.error}", step.id, "warning")
+                else:
+                    self.db.log(workflow.id, f"Step '{step.name}' failed after {max_retries + 1} attempts: {step.error}", step.id, "error",
+                                {"traceback": traceback.format_exc()})
+                    return False
+
+        return False
 
     def _ready_steps(self, workflow: Workflow) -> list[WorkflowStep]:
         step_map = {s.id: s for s in workflow.steps}
@@ -137,17 +167,35 @@ class ExecutorAgent:
             return {k: self._resolve_refs(v, step_map) for k, v in data.items()}
         elif isinstance(data, list):
             return [self._resolve_refs(v, step_map) for v in data]
-        elif isinstance(data, str) and data.startswith("$"):
-            ref = data[1:]
-            if "." in ref:
-                step_id, field = ref.split(".", 1)
-                step = step_map.get(step_id)
-                if step and step.result:
-                    if isinstance(step.result, dict):
-                        return step.result.get(field, data)
-                    return str(step.result)
-            step = step_map.get(ref)
-            if step:
-                return step.result or ""
+        elif isinstance(data, str):
+            ref = self._extract_ref(data)
+            if ref is not None:
+                if "." in ref:
+                    step_id, field = ref.split(".", 1)
+                    step = step_map.get(step_id)
+                    if step and step.result:
+                        if isinstance(step.result, dict):
+                            return step.result.get(field, data)
+                        return str(step.result)
+                step = step_map.get(ref)
+                if step:
+                    return step.result or ""
             return data
         return data
+
+    def _extract_ref(self, value: str) -> str | None:
+        if value.startswith("$") and not value.startswith("${"):
+            return value[1:]
+        if value.startswith("${") and value.endswith("}"):
+            inner = value[2:-1]
+            idx = inner.find(".")
+            if idx >= 0:
+                return inner[:idx] + "." + inner[idx+1:]
+            return inner
+        if value.startswith("{{") and value.endswith("}}"):
+            inner = value[2:-2]
+            idx = inner.find(".")
+            if idx >= 0:
+                return inner[:idx] + "." + inner[idx+1:]
+            return inner
+        return None
