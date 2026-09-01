@@ -57,6 +57,42 @@ export async function executeWorkflow(workflowId: string): Promise<Workflow> {
   return data.workflow
 }
 
+export async function executeAsyncWorkflow(workflowId: string): Promise<Workflow> {
+  const res = await fetch(`${API_BASE}/workflows/${workflowId}/execute-async`, {
+    method: 'POST',
+  })
+  if (!res.ok) throw new Error((await res.json()).detail || 'Execution failed')
+  const data = await res.json()
+  return data.workflow
+}
+
+export function subscribeWorkflow(
+  workflowId: string,
+  onEvent: (type: string, data: Record<string, unknown>) => void,
+  onDone: () => void,
+  onError: (err: Error) => void,
+): () => void {
+  const url = `${API_BASE}/workflows/${workflowId}/stream`
+  const source = new EventSource(url)
+
+  source.addEventListener('step_start', (e) => onEvent('step_start', JSON.parse(e.data)))
+  source.addEventListener('step_complete', (e) => onEvent('step_complete', JSON.parse(e.data)))
+  source.addEventListener('step_failed', (e) => onEvent('step_failed', JSON.parse(e.data)))
+  source.addEventListener('step_retry', (e) => onEvent('step_retry', JSON.parse(e.data)))
+  source.addEventListener('waiting_approval', (e) => onEvent('waiting_approval', JSON.parse(e.data)))
+  source.addEventListener('workflow_started', (e) => onEvent('workflow_started', JSON.parse(e.data)))
+  source.addEventListener('workflow_done', () => {
+    source.close()
+    onDone()
+  })
+  source.addEventListener('error', (e) => {
+    source.close()
+    onError(new Error('SSE connection failed'))
+  })
+
+  return () => source.close()
+}
+
 export async function designAndExecute(prompt: string): Promise<Workflow> {
   const res = await fetch(`${API_BASE}/workflows/design-and-execute`, {
     method: 'POST',

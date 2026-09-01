@@ -36,12 +36,34 @@ def _generate_document(template: str = "report", title: str = "Untitled", conten
 
 
 def _send_email(to: list[str], subject: str, body: str) -> str:
+    api_key = os.getenv("RESEND_API_KEY")
     recipients = ", ".join(to)
-    return f"[MOCK] Email sent to {recipients}\nSubject: {subject}\nBody: {body[:100]}..."
+    if not api_key:
+        return f"[MOCK] Email sent to {recipients}\nSubject: {subject}\nBody: {body[:100]}..."
+    import resend
+    resend.api_key = api_key
+    r = resend.Emails.send({
+        "from": "AWF <onboarding@resend.dev>",
+        "to": to,
+        "subject": subject,
+        "text": body,
+    })
+    return f"Email sent to {recipients} (Resend ID: {r.get('id', 'unknown')})"
 
 
 def _send_slack(channel: str, message: str) -> str:
-    return f"[MOCK] Slack message posted to #{channel}\n{message}"
+    webhook_url = os.getenv("SLACK_WEBHOOK_URL")
+    if not webhook_url:
+        return f"[MOCK] Slack message posted to #{channel}\n{message}"
+    import json as _json
+    import urllib.request as _request
+    payload = _json.dumps({"channel": f"#{channel}", "text": message}).encode()
+    req = _request.Request(
+        webhook_url, data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    with _request.urlopen(req, timeout=10) as resp:
+        return f"Slack message posted to #{channel} (status: {resp.status})"
 
 
 def _read_file(path: str) -> str:

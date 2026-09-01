@@ -14,24 +14,31 @@ from models.workflow import (
 )
 from tools.registry import ToolRegistry
 from storage.database import Database
+from events.bus import EventBus, make_event_callback
 
 
 class ExecutorAgent:
-    def __init__(self, tool_registry: ToolRegistry, db: Database, default_max_retries: int = 2, retry_delay: float = 1.0):
+    def __init__(self, tool_registry: ToolRegistry, db: Database, event_bus: EventBus | None = None, default_max_retries: int = 2, retry_delay: float = 1.0):
         self.tool_registry = tool_registry
         self.db = db
         self.default_max_retries = default_max_retries
         self.retry_delay = retry_delay
+        self._event_callback = make_event_callback(event_bus) if event_bus else None
         self._step_handlers: dict[StepType, Callable] = {
             StepType.tool_call: self._execute_tool_call,
             StepType.approval: self._execute_approval,
             StepType.condition: self._execute_condition,
         }
 
+    def _emit(self, workflow_id: str, event_type: str, data: dict):
+        if self._event_callback:
+            self._event_callback(workflow_id, event_type, data)
+
     def execute(self, workflow: Workflow) -> Workflow:
         workflow.status = WorkflowStatus.running
         self.db.save_workflow(workflow)
         self.db.log(workflow.id, f"Started executing workflow: {workflow.name}")
+        self._emit(workflow.id, "workflow_started", {"name": workflow.name})
 
         step_map = {s.id: s for s in workflow.steps}
 
@@ -44,28 +51,44 @@ class ExecutorAgent:
                 step.status = StepStatus.running
                 self.db.log(workflow.id, f"Running step: {step.name}", step.id)
                 self.db.save_workflow(workflow)
+                self._emit(workflow.id, "step_start", {"step_id": step.id, "name": step.name, "type": step.type.value})
 
                 handler = self._step_handlers.get(step.type)
                 if handler is None:
                     step.status = StepStatus.failed
                     step.error = f"No handler for step type: {step.type}"
                     self.db.log(workflow.id, f"Step failed: {step.error}", step.id, "error")
+                    self._emit(workflow.id, "step_failed", {"step_id": step.id, "error": step.error})
                     workflow.status = WorkflowStatus.failed
                     self.db.save_workflow(workflow)
+                    self._emit(workflow.id, "workflow_done", {"status": workflow.status.value})
                     return workflow
 
                 success = self._execute_with_retry(workflow, step, step_map, handler)
+                if step.status == StepStatus.waiting_approval:
+                    self._emit(workflow.id, "waiting_approval", {"step_id": step.id, "name": step.name})
+                elif step.status == StepStatus.completed:
+                    self._emit(workflow.id, "step_complete", {"step_id": step.id, "result": step.result})
+                elif step.status == StepStatus.failed:
+                    self._emit(workflow.id, "step_failed", {"step_id": step.id, "error": step.error})
+
                 if not success:
                     workflow.status = WorkflowStatus.failed
                     self.db.save_workflow(workflow)
+                    self._emit(workflow.id, "workflow_done", {"status": workflow.status.value})
                     return workflow
 
-        all_done = all(s.status == StepStatus.completed or s.status == StepStatus.skipped for s in workflow.steps)
-        workflow.status = WorkflowStatus.completed if all_done else WorkflowStatus.failed
+        any_waiting = any(s.status == StepStatus.waiting_approval for s in workflow.steps)
+        if any_waiting:
+            workflow.status = WorkflowStatus.paused
+        else:
+            all_done = all(s.status == StepStatus.completed or s.status == StepStatus.skipped for s in workflow.steps)
+            workflow.status = WorkflowStatus.completed if all_done else WorkflowStatus.failed
 
         self.db.log(workflow.id, f"Workflow completed with status: {workflow.status.value}")
         workflow.updated_at = datetime.now(timezone.utc)
         self.db.save_workflow(workflow)
+        self._emit(workflow.id, "workflow_done", {"status": workflow.status.value})
         return workflow
 
     def _execute_with_retry(self, workflow: Workflow, step: WorkflowStep, step_map: dict[str, WorkflowStep], handler: Callable) -> bool:
@@ -77,6 +100,7 @@ class ExecutorAgent:
                     step.retry_count = attempt
                     delay = self.retry_delay * (2 ** (attempt - 1))
                     self.db.log(workflow.id, f"Retry {attempt}/{max_retries} for step '{step.name}' (waiting {delay:.1f}s)", step.id, "warning")
+                    self._emit(workflow.id, "step_retry", {"step_id": step.id, "attempt": attempt, "max_retries": max_retries, "delay": delay})
                     time.sleep(delay)
                     step.status = StepStatus.running
                     step.error = None

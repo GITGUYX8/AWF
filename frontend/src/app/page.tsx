@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { Cpu, History, RefreshCw } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Cpu, History } from 'lucide-react'
 import PromptInput from '@/components/PromptInput'
 import WorkflowPreview from '@/components/WorkflowPreview'
 import ExecutionLog from '@/components/ExecutionLog'
@@ -9,10 +9,12 @@ import {
   Workflow,
   LogEntry,
   designWorkflow,
-  executeWorkflow,
+  executeAsyncWorkflow,
+  getWorkflow,
   getLogs,
   approveStep,
   listWorkflows,
+  subscribeWorkflow,
 } from '@/lib/api'
 
 export default function Home() {
@@ -22,9 +24,11 @@ export default function Home() {
   const [executing, setExecuting] = useState(false)
   const [pastWorkflows, setPastWorkflows] = useState<Workflow[]>([])
   const [activeTab, setActiveTab] = useState<'design' | 'history'>('design')
+  const unsubscribeRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     listWorkflows().then(setPastWorkflows).catch(() => {})
+    return () => unsubscribeRef.current?.()
   }, [])
 
   const handleDesign = useCallback(async (prompt: string) => {
@@ -46,14 +50,52 @@ export default function Home() {
   const handleExecute = useCallback(async () => {
     if (!workflow) return
     setExecuting(true)
+    setLogs([])
+
     try {
-      const wf = await executeWorkflow(workflow.id)
+      const wf = await executeAsyncWorkflow(workflow.id)
       setWorkflow(wf)
-      const fetchedLogs = await getLogs(workflow.id)
-      setLogs(fetchedLogs)
+
+      const unsubscribe = subscribeWorkflow(
+        workflow.id,
+        (type, data) => {
+          setWorkflow((prev) => {
+            if (!prev) return prev
+            const steps = prev.steps.map((s) => {
+              if (s.id !== data.step_id) return s
+              switch (type) {
+                case 'step_start':
+                  return { ...s, status: 'running' }
+                case 'step_complete':
+                  return { ...s, status: 'completed', result: data.result }
+                case 'step_failed':
+                  return { ...s, status: 'failed', error: data.error as string }
+                case 'step_retry':
+                  return { ...s, status: 'running' }
+                case 'waiting_approval':
+                  return { ...s, status: 'waiting_approval' }
+                default:
+                  return s
+              }
+            })
+            return { ...prev, steps }
+          })
+        },
+        () => {
+          getLogs(workflow.id).then(setLogs).catch(() => {})
+          getWorkflow(workflow.id).then((finalWf) => {
+            setWorkflow(finalWf)
+            setExecuting(false)
+          }).catch(() => setExecuting(false))
+        },
+        (err) => {
+          alert(err.message)
+          setExecuting(false)
+        },
+      )
+      unsubscribeRef.current = unsubscribe
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Execution failed')
-    } finally {
       setExecuting(false)
     }
   }, [workflow])
@@ -63,8 +105,45 @@ export default function Home() {
     try {
       const wf = await approveStep(workflow.id, stepId, approved)
       setWorkflow(wf)
-      const fetchedLogs = await getLogs(workflow.id)
-      setLogs(fetchedLogs)
+
+      if (approved) {
+        const unsubscribe = subscribeWorkflow(
+          workflow.id,
+          (type, data) => {
+            setWorkflow((prev) => {
+              if (!prev) return prev
+              const steps = prev.steps.map((s) => {
+                if (s.id !== data.step_id) return s
+                switch (type) {
+                  case 'step_start':
+                    return { ...s, status: 'running' }
+                  case 'step_complete':
+                    return { ...s, status: 'completed', result: data.result }
+                  case 'step_failed':
+                    return { ...s, status: 'failed', error: data.error as string }
+                  case 'step_retry':
+                    return { ...s, status: 'running' }
+                  case 'waiting_approval':
+                    return { ...s, status: 'waiting_approval' }
+                  default:
+                    return s
+                }
+              })
+              return { ...prev, steps }
+            })
+          },
+          () => {
+            getLogs(workflow.id).then(setLogs).catch(() => {})
+          },
+          (err) => {
+            console.error('SSE error after approval:', err.message)
+          },
+        )
+        unsubscribeRef.current = unsubscribe
+      } else {
+        const fetchedLogs = await getLogs(workflow.id)
+        setLogs(fetchedLogs)
+      }
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Approval failed')
     }

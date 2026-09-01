@@ -13,6 +13,7 @@ dependencies = [
     "aiofiles>=24.1.0",
     "python-multipart>=0.0.12",
     "openai>=1.50.0",
+    "resend>=2.0.0",
 ]
 
 [build-system]

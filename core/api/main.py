@@ -13,6 +13,7 @@ from tools.registry import ToolRegistry
 from tools.builtin import register_builtin_tools
 from agents.architect import ArchitectAgent
 from agents.executor import ExecutorAgent
+from events.bus import EventBus
 
 load_dotenv()
 
@@ -30,12 +31,14 @@ db = Database()
 tool_registry = ToolRegistry()
 register_builtin_tools(tool_registry)
 architect = ArchitectAgent(tool_registry)
-executor = ExecutorAgent(tool_registry, db)
+event_bus = EventBus()
+executor = ExecutorAgent(tool_registry, db, event_bus=event_bus)
 
 app.state.db = db
 app.state.tool_registry = tool_registry
 app.state.architect = architect
 app.state.executor = executor
+app.state.event_bus = event_bus
 
 app.include_router(router, prefix="/api")
 
