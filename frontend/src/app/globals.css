@@ -2,6 +2,112 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --awf-bg: #0b0d12;
+  --awf-panel: #13161d;
+  --awf-raised: #1a1e27;
+  --awf-canvas: #1a1d23;
+  --awf-border: #262c38;
+  --awf-border-bright: #2a2f3a;
+  --awf-text: #e9ecf3;
+  --awf-text-2: #9aa3b5;
+  --awf-text-3: #636c80;
+  --awf-brand: #ea4b71;
+  --awf-brand-hover: #d63d63;
+  color-scheme: dark;
+}
+
+html,
 body {
-  @apply bg-gray-950 text-gray-100;
+  height: 100%;
+}
+
+body {
+  @apply bg-base text-ink-primary font-sans antialiased;
+  background-image: radial-gradient(1200px 400px at 50% -10%, rgba(234, 75, 113, 0.06), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* Refined scrollbars (n8n editor uses slim, low-contrast bars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2e3543 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2e3543;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Accessible focus: always visible, never removed */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid rgba(234, 75, 113, 0.8);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Skeleton shimmer for loading states (stable layout, no flash) */
+.awf-skeleton {
+  background: linear-gradient(90deg, #1a1e27 25%, #232936 37%, #1a1e27 63%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* React Flow chrome — dark editor tuning */
+.react-flow__controls {
+  border: 1px solid var(--awf-border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+}
+.react-flow__controls-button {
+  background: #1a1e27 !important;
+  border-bottom: 1px solid var(--awf-border) !important;
+  fill: #9aa3b5 !important;
+}
+.react-flow__controls-button:hover {
+  background: #232936 !important;
+}
+.react-flow__controls-button svg {
+  fill: #9aa3b5;
+}
+.react-flow__minimap {
+  border: 1px solid var(--awf-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__handle {
+  border: 2px solid #1a1d23 !important;
+}
+.react-flow__edge.animated path {
+  stroke-dasharray: 6 4;
+}
+
+/* Single-line clamp helper beyond Tailwind line-clamp */
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
