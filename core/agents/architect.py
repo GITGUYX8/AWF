@@ -30,7 +30,7 @@ RULES:
 
 
 class ArchitectAgent:
-    def __init__(self, tool_registry: ToolRegistry, model: str = "llama-3.3-70b-versatile", api_key: str | None = None):
+    def __init__(self, tool_registry: ToolRegistry, model: str = "openai/gpt-oss-120b", api_key: str | None = None):
         self.tool_registry = tool_registry
         self.llm = ChatGroq(
             model=model,
