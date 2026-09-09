@@ -145,22 +145,3 @@ awf/
 ├── AWF-ARCHITECTURE.md  # Full technical architecture & roadmap
 └── README.md
 ```
-
-## Roadmap
-
-| Phase | Features |
-|-------|----------|
-| ✅ Phase 0 | Core engine: Architect Agent, Executor Agent, SQLite, 8 built-in tools, FastAPI, Next.js UI |
-| ✅ Phase 1 | Human-in-the-loop approvals, real-time logs, workflow DAG visualization |
-| 🔜 Phase 2 | Document generation (PPTX/PDF), email/Slack integrations, file handling |
-| 🔜 Phase 3 | Async task queue, error recovery, multi-tenant, template library |
-
-## Cost (MVP)
-
-| Item | Cost |
-|------|------|
-| Backend hosting | $0 (local or Railway free tier) |
-| Frontend hosting | $0 (Vercel free tier) |
-| Groq API (Llama 3.1 70B) | $0 (free tier) |
-| Database | $0 (SQLite) |
-| **Total** | **~$0/month** |
